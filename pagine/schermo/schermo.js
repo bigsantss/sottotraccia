@@ -116,6 +116,9 @@ function entra() {
   gioco.fatto().then(() => gioco.parti());
 }
 
+// Chi chiude la pagina lo dice, così nessun telefono finisce in una lobby che non si vede più.
+addEventListener('pagehide', () => lettore && gioco.saluta('lascia'));
+
 // Una lobby vuota dimenticata accesa consuma per niente: dopo un po' si controlla più di rado, e
 // dopo due ore si torna alla schermata iniziale.
 let ultimaNovita = Date.now();
@@ -873,7 +876,7 @@ function disegnaLobby() {
     dove.textContent = `${sito.replace(/^https?:\/\//, '')}/gioca`;
     codice.textContent = qui.stanza;
   }
-  disegnaCanzoni(`${sito}/canzoni`);
+  disegnaCanzoni(`${sito}/canzoni?s=${qui.stanza}`); // la stanza serve a chi poi passa a giocare
 
   const appenaAperta = $('#lobby').dataset.aperta !== 'si';
   $('#lobby').dataset.aperta = 'si';
