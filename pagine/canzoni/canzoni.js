@@ -26,6 +26,10 @@ $('#zona').append(crea('span', { classe: 'vinile', 'aria-hidden': 'true' }, disc
   ? [crea('b', {}, 'Scegli la canzone intera'), crea('span', {}, 'Serve il file audio (mp3, m4a, wav…): le canzoni di Spotify o Apple Music non sono file.')]
   : [crea('b', {}, 'Trascina qui la canzone intera'), crea('span', {}, 'oppure ', crea('u', {}, 'scegli il file'), ' (mp3, m4a, wav, flac, ogg, wma…)')]));
 
+// Il codice inquadrato dice anche di quale TV è: chi da qui passa a giocare arriva nella sua lobby.
+const stanza = new URLSearchParams(location.search).get('s');
+if (stanza) $('#per-giocare a').href = `/gioca?s=${encodeURIComponent(stanza)}`;
+
 // --- Entrare e uscire ----------------------------------------------------------------------
 
 const nuovaVisita = () => Math.random().toString(36).slice(2);
