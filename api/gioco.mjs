@@ -8,7 +8,7 @@ import { leggi, metti, togli } from '../server/deposito.mjs';
 import { manca, manda, tratto } from '../server/file.mjs';
 import { chiaveCasuale, ErroreDiGioco, SCHERMO } from '../server/partita.mjs';
 import { ArchivioMuto, comando } from '../server/redis.mjs';
-import { posto, stanzaDi, StanzaChiusa } from '../server/stanze.mjs';
+import { doveSiEntra, giocanoAltrove, posto, stanzaDi, StanzaChiusa } from '../server/stanze.mjs';
 import { titoloBase } from '../server/titoli.mjs';
 
 const ATTESA = 20_000; // quanto resta in sospeso una richiesta se non cambia niente
@@ -115,7 +115,12 @@ async function schermo(d) {
   const id = schermoDi(d.gettone);
   if (!id || !uguali(d.pass ?? '', passDi(id, d.stanza))) return rispondi({ m: [{ tipo: 'chiusa' }] });
   const p = posto(d.stanza);
-  await p.presente('schermo');
+  if (d.tipo === 'lascia') {
+    // La pagina si sta chiudendo. Se quella che suona è un'altra finestra, la TV è ancora accesa.
+    if ((await p.recente()).stato?.schermo === d.finestra) await p.chiusa('schermo');
+    return rispondi({});
+  }
+  await p.presente('schermo', d.tipo === 'suona');
   const comandi = {
     // Appena aperta, o ripresa a mano, suona questa finestra. Le altre restano in attesa.
     suona: () => p.cambia((x) => x.suonaDa(d.finestra), d.nonce),
@@ -136,20 +141,30 @@ async function schermo(d) {
 
 // --- I telefoni ----------------------------------------------------------------------------
 
+const RIPRESO = 60_000; // un telefono zitto da più di così era in tasca, o la pagina era chiusa
+const fuori = () => rispondi({ m: [{ tipo: 'stato', stato: { fase: 'fuori' } }] });
+
 async function telefono(d) {
-  const p = posto(String(d.stanza ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8));
-  if (!p.codice) throw new StanzaChiusa();
+  let codice = String(d.stanza ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  if (d.tipo === 'entra') codice = await doveSiEntra(codice, d.come);
+  if (!codice) throw new StanzaChiusa();
+  const p = posto(codice);
   const m = [];
   let foto = await p.recente();
   if (!foto.stato) foto = await p.leggi();
   if (!foto.stato) throw new StanzaChiusa();
   let g = p.partita(foto).conGettone(d.gettone);
   if (!g && d.gettone) g = p.partita(await p.leggi()).conGettone(d.gettone); // appena entrato, e questa macchina non lo sa ancora
-  if (d.tipo === 'entra') {
+  // È ancora la lobby che si vede sulla TV?
+  const arriva = !d.v || !(Date.now() - foto.visti[g?.id]?.quando < RIPRESO);
+  if (g && !d.tipo && (await giocanoAltrove(p, arriva))) return fuori();
+  if (d.tipo === 'entra' && g) {
+    m.push({ tipo: 'entrato', gettone: g.gettone, stanza: codice }); // ha toccato «Entra» due volte
+  } else if (d.tipo === 'entra') {
     const immagine = jpeg(d.immagine);
     g = await p.cambia((x) => structuredClone(x.entra({ nome: d.nome, foto: !!immagine, nonce: d.nonce })));
     if (immagine) await comando('SET', `st:foto:${p.codice}:${g.id}:${g.foto}`, immagine, 'EX', VITA_FOTO);
-    m.push({ tipo: 'entrato', gettone: g.gettone });
+    m.push({ tipo: 'entrato', gettone: g.gettone, stanza: codice });
   } else if (g && d.tipo === 'lascia') {
     await p.chiusa(g.id);
     return rispondi({});
@@ -170,9 +185,9 @@ async function telefono(d) {
       musica: (x) => ['dacapo', 'indietro', 'avanti', 'suona'].includes(d.azione) && x.comandaMusica(id, d.azione),
     }[d.tipo];
     if (cosa) await p.cambia(cosa, d.nonce);
-    if (d.tipo === 'esce') return rispondi({ m: [{ tipo: 'stato', stato: { fase: 'fuori' } }] });
+    if (d.tipo === 'esce') return fuori();
   }
-  if (!g) return rispondi({ m: [{ tipo: 'stato', stato: { fase: 'fuori' } }] });
+  if (!g) return fuori();
   await p.presente(g.id);
   const r = await ascolta(p, d, (f) => [{ tipo: 'stato', stato: p.partita(f).perTelefono(g.id) }]);
   return rispondi(m.length ? { ...r, m: [...m, ...(r.m ?? [])] } : r);
