@@ -14,11 +14,9 @@ let momento = ''; // canzone e traccia che si stanno mostrando
 let gettone = ricordi.leggi('gettone'); // dice al gioco chi siamo, quando si rientra
 
 // La stanza sta nel codice inquadrato. Chi ha scritto l'indirizzo a mano scrive anche quella.
-qui.stanza = (new URLSearchParams(location.search).get('s') ?? ricordi.leggi('stanza') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-if (qui.stanza !== ricordi.leggi('stanza')) {
-  gettone = null; // era di un'altra serata
-  ricordi.scrivi('stanza', qui.stanza);
-}
+const inquadrata = () => new URLSearchParams(location.search).get('s')?.toUpperCase().replace(/[^A-Z0-9]/g, '');
+qui.stanza = inquadrata() ?? ricordi.leggi('stanza') ?? '';
+if (qui.stanza !== ricordi.leggi('stanza')) gettone = null; // era di un'altra serata
 
 $('.nome-gioco').append(logoVivo());
 $('#pannello-capo .a-strisce').append(logoVivo('Sei l\'host'));
@@ -47,6 +45,11 @@ const gioco = collega('telefono', {
     if (m.tipo === 'entrato') {
       suonino('dentro');
       ricordi.scrivi('gettone', (gettone = m.gettone));
+      // Può non essere quella del codice, se era di un'altra sera: conta quella che si vede sulla TV.
+      qui.stanza = m.stanza ?? qui.stanza;
+      ricordi.scrivi('stanza', qui.stanza);
+      if (inquadrata() !== qui.stanza) history.replaceState(null, '', `?s=${qui.stanza}`);
+      $('#campo-stanza').hidden = true;
       $('#errore').hidden = true;
       $('#entra .bottone[type=submit]').disabled = false;
       gioco.dimentica();
@@ -54,9 +57,10 @@ const gioco = collega('telefono', {
     }
     if (m.tipo === 'stato') applica(m.stato);
     if (m.tipo === 'chiusa') {
+      // Era dentro e la stanza è scaduta: basta rientrare, la TV accesa la trova il gioco.
+      if (gettone) return applica({ fase: 'fuori' });
       gioco.ferma();
-      ricordi.scrivi('gettone', (gettone = null));
-      chiediStanza(stato || qui.stanza ? 'Questo codice non vale: guarda quello sulla TV.' : '');
+      chiediStanza($('#campo-stanza').hidden ? 'Scrivi il codice che vedi sulla TV.' : 'Questo codice non vale: guarda quello sulla TV.');
     }
     if (m.tipo === 'errore') errore(m.testo);
   },
@@ -65,6 +69,9 @@ if (qui.stanza && gettone) gioco.parti();
 else if (qui.stanza) vista('ingresso');
 else chiediStanza('');
 
+function dimenticami() {
+  if (gettone) ricordi.scrivi('gettone', (gettone = null));
+}
 function chiediStanza(perche) {
   stato = null;
   $('#cima').hidden = true;
@@ -102,7 +109,7 @@ function applica(nuovo) {
   mostraTelecomando(nuovo.io?.capo && ['gioco', 'rivelazione'].includes(nuovo.fase));
   if (nuovo.fase === 'fuori') {
     gioco.ferma();
-    ricordi.scrivi('gettone', (gettone = null));
+    dimenticami();
     momento = '';
     return vista('ingresso');
   }
@@ -164,6 +171,7 @@ $('#togli').addEventListener('click', () => {
 $('#entra').addEventListener('submit', (e) => {
   e.preventDefault();
   const nome = $('#nome').value.trim();
+  let come = inquadrata() === qui.stanza ? 'inquadrato' : null;
   if (!$('#campo-stanza').hidden) {
     const codice = $('#stanza').value.trim();
     if (codice.length < 4) {
@@ -171,7 +179,7 @@ $('#entra').addEventListener('submit', (e) => {
       return $('#stanza').focus();
     }
     qui.stanza = codice;
-    ricordi.scrivi('stanza', codice);
+    come = 'scritto';
   }
   if (!nome) return errore('Scrivi il tuo nome per entrare.');
   ricordi.scrivi('nome', nome);
@@ -179,7 +187,7 @@ $('#entra').addEventListener('submit', (e) => {
   const b = $('#entra .bottone[type=submit]');
   b.disabled = true; // un tocco solo: la risposta può metterci un secondo
   setTimeout(() => (b.disabled = false), 4000);
-  gioco.manda('entra', { nome, immagine: foto });
+  gioco.manda('entra', { nome, immagine: foto, come });
   $('#nome').blur();
 });
 
