@@ -5,7 +5,7 @@
 // dell'archivio, ogni mezzo secondo; e quando il cambiamento passa di qui, lo sa all'istante.
 
 import { catalogo, inCoda, pronte } from './catalogo.mjs';
-import { nuovaPartita, Partita } from './partita.mjs';
+import { nuovaPartita, Partita, TEMPI } from './partita.mjs';
 import { Porta } from './porta.mjs';
 import { comando, insieme, pausa, scriviSe } from './redis.mjs';
 
@@ -13,6 +13,8 @@ const VITA = 12 * 3600; // secondi: poi una stanza abbandonata sparisce
 const PASSO = 500; // ogni quanto si rilegge durante una canzone
 const PASSO_CALMO = 900;
 const LETTERE = 'BCDFGHJKLMNPQRSTVWXYZ23456789'; // senza vocali e senza segni che si confondono
+const ACCESE = 'st:accese'; // le stanze che si vedono su una TV, con l'ora in cui si è fatta viva
+const RIAPERTURA = 60_000; // chi chiude la pagina sulla TV spesso la sta solo ricaricando
 
 export class StanzaChiusa extends Error {}
 
@@ -113,7 +115,15 @@ class Posto {
       const prima = JSON.stringify(p.esporta());
       if (nonce && p.fatte.includes(nonce)) return undefined;
       p.matura();
-      const esito = await cosa(p);
+      let esito;
+      try {
+        esito = await cosa(p);
+      } catch (errore) {
+        // Un no può venire da una lettura di un attimo fa, per esempio «nome già preso» da chi è
+        // appena uscito: prima di dirlo si rilegge.
+        if (giro) throw errore;
+        continue;
+      }
       if (nonce) p.fatte = [...p.fatte, nonce].slice(-32);
       if (JSON.stringify(p.esporta()) === prima) return esito;
       p.v++;
@@ -157,19 +167,20 @@ class Posto {
     throw new Error('Troppe richieste nello stesso istante');
   }
 
-  // Questa pagina è ancora aperta. Si scrive al massimo ogni 6 secondi.
-  async presente(chi) {
+  // Questa pagina è ancora aperta. Si scrive al massimo ogni 6 secondi, tranne quando si apre.
+  async presente(chi, appenaAperta = false) {
     const ora = Date.now();
     const nota = this.segnate.get(chi) ?? 0;
     this.segnate.set(chi, ora);
     if (this.foto) this.foto.visti = { ...this.foto.visti, [chi]: { quando: ora, chiusa: false } };
-    if (ora - nota < 6000) return this.segnate.set(chi, nota);
+    if (!appenaAperta && ora - nota < 6000) return this.segnate.set(chi, nota);
     const comandi = [['SET', `st:qui:${this.codice}:${chi}`, ora, 'EX', 300]];
+    if (chi === 'schermo') comandi.push(['ZADD', ACCESE, ora, this.codice]);
     if (chi === 'schermo' && this.foto?.stato && inCorso(this.foto.stato)) comandi.push(this.#avvisaPartita());
     // Finché la TV è accesa la stanza non scade.
     if (chi === 'schermo' && ora - (this.prolungata ?? 0) > 1800_000) {
       this.prolungata = ora;
-      comandi.push(['EXPIRE', `st:stanza:${this.codice}`, VITA]);
+      comandi.push(['EXPIRE', `st:stanza:${this.codice}`, VITA], ['ZREMRANGEBYSCORE', ACCESE, 0, ora - 3600_000]);
     }
     await insieme(comandi);
   }
@@ -188,7 +199,9 @@ class Posto {
   async chiusa(chi) {
     this.segnate.delete(chi);
     const ora = Date.now();
-    await comando('SET', `st:qui:${this.codice}:${chi}`, `${ora}x`, 'EX', 300);
+    const comandi = [['SET', `st:qui:${this.codice}:${chi}`, `${ora}x`, 'EX', 300]];
+    if (chi === 'schermo') comandi.push(['ZREM', ACCESE, this.codice]);
+    await insieme(comandi);
     if (this.foto) this.foto.visti = { ...this.foto.visti, [chi]: { quando: ora, chiusa: true } };
     this.valuta();
   }
@@ -262,6 +275,43 @@ class Posto {
     p.matura();
     if (JSON.stringify(p.esporta()) !== prima) await this.cambia(() => {});
   }
+}
+
+// --- La stanza giusta ----------------------------------------------------------------------
+
+const accese = () => comando('ZRANGE', ACCESE, Date.now() - TEMPI.silenzio, Date.now() + 60_000, 'BYSCORE');
+
+// Un telefono vuole entrare. Il codice che conosce può essere di un'altra sera, o di una TV che
+// adesso è spenta: finirebbe in una lobby che nessuno vede. Se c'è una TV sola accesa si va lì.
+// come: "scritto" (copiato adesso dalla TV), "inquadrato" (sta nell'indirizzo) o niente (se lo
+// ricordava il telefono).
+export async function doveSiEntra(codice, come) {
+  const p = codice && posto(codice);
+  const esiste = !!p && !!(await p.leggi()).stato;
+  if (come !== 'scritto') {
+    const suaAccesa = esiste && p.partita().schermoAcceso;
+    if (suaAccesa && come === 'inquadrato') return codice;
+    const tv = new Set([...(await accese()), ...(suaAccesa ? [codice] : [])]);
+    if (tv.size === 1) return [...tv][0];
+    if (tv.size) throw new StanzaChiusa(); // quale? lo sa chi ce l'ha davanti: gli si chiede il codice
+  }
+  if (!esiste) throw new StanzaChiusa();
+  return codice;
+}
+
+// Un telefono è rimasto in una lobby che nessuno vede più: la sua TV è spenta, e se ne sta
+// guardando un'altra. arriva: ha appena aperto la pagina, o l'ha ripresa in mano. Chi invece era
+// già dentro, o sta giocando, aspetta: la TV può tornare.
+export async function giocanoAltrove(p, arriva) {
+  const foto = await p.recente();
+  if (!foto.stato) return false;
+  const { schermoAcceso, fase } = p.partita(foto);
+  if (schermoAcceso) return false;
+  const sua = foto.visti.schermo; // niente: non si vede da più di 5 minuti
+  if (sua && fase !== 'lobby') return false;
+  if (sua && !arriva && !(sua.chiusa && Date.now() - sua.quando > RIAPERTURA)) return false;
+  const tv = await accese();
+  return tv.length === 1 && tv[0] !== p.codice;
 }
 
 // --- Aprire una stanza ---------------------------------------------------------------------
