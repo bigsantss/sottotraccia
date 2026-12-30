@@ -1233,7 +1233,7 @@ function svela() {
     chi.append(
       crea('p', {}, 'Chi l\'ha indovinata:'),
       crea('ol', {}, svelata.indovinata.map((g, i) =>
-        crea('li', { stile: { '--i': Math.min(i, 8) } }, crea('b', {}, `${i + 1})`), ritratto(g), g.nome, crea('span', { stile: { '--c': colore(g.traccia) } }, turno.tracce[g.traccia].nome)))),
+        crea('li', { stile: { '--i': Math.min(i, 8) } }, crea('b', {}, `${i + 1})`), ritratto(g), crea('em', {}, g.nome), crea('span', { stile: { '--c': colore(g.traccia) } }, turno.tracce[g.traccia].nome)))),
     );
   }
   const mancata = svelata.mancata.map((g) => g.nome);
@@ -1274,13 +1274,28 @@ function svela() {
   if (turno.dopo) pacco(turno.dopo).catch(() => {});
 }
 
-// Con tanti giocatori o un titolo lungo si stringe quello che serve, finché ci sta tutto.
+// Con tanti giocatori o un titolo lungo si stringe quello che serve, finché ci sta tutto. Ogni passo:
+// quanto può essere alto il titolo, e se l'elenco è largo (0), fitto (1), su due colonne (2), con
+// anche l'artista più piccolo (3). Quando sono più di otto le colonne ci sono da subito.
+const IN_RIGA = [[21, 0], [21, 1], [15, 1], [10, 1], [6, 1]];
+const IN_COLONNA = [[21, 2], [15, 2], [12, 2], [10, 2], [6, 2], [6, 3], [4, 3], [3, 3]];
 function adattaScheda() {
-  const zona = $('#svelata');
-  for (const [altezza, fitta] of [[21, false], [21, true], [15, true], [10, true], [6, true]]) {
-    $('#chi').classList.toggle('fitta', fitta);
+  const scheda = $('.scheda');
+  const righe = [...document.querySelectorAll('#chi li')];
+  for (const [altezza, modo] of righe.length > 8 ? IN_COLONNA : [...IN_RIGA, ...IN_COLONNA]) {
+    $('#chi').classList.toggle('fitta', modo > 0);
+    $('#chi').classList.toggle('colonne', modo > 1);
+    scheda.classList.toggle('stretta', modo > 2);
     adattaTitolo(altezza);
-    if ($('.scheda').offsetHeight <= zona.clientHeight) return;
+    if (scheda.offsetHeight <= $('#svelata').clientHeight) break;
+  }
+  // Un nome lungo accanto a uno strumento lungo: si rimpicciolisce solo quella riga.
+  for (const riga of righe) {
+    const nome = $('em', riga);
+    for (let quanto = 1; quanto > 0.7; quanto -= 0.05) {
+      riga.style.fontSize = quanto === 1 ? '' : `${quanto.toFixed(2)}em`;
+      if (nome.scrollWidth <= nome.clientWidth) break;
+    }
   }
 }
 
@@ -1289,7 +1304,7 @@ function adattaTitolo(altezza) {
   const t = $('#titolo');
   const spazioV = altezza * u();
   const spazioO = t.parentElement.clientWidth;
-  for (let corpo = 11; corpo >= 3; corpo -= 0.5) {
+  for (let corpo = 11; corpo >= 2; corpo -= 0.5) {
     t.style.fontSize = `calc(${corpo} * var(--u))`;
     for (const w of [150, 125, 100, 80, 65]) {
       t.style.fontStretch = `${w}%`;
