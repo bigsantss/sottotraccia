@@ -10,6 +10,10 @@ import qrcode from '../comune/qrcode.js';
 import { Canzone, Lettore, picchi } from './lettore.js';
 import { scaricaInAnticipo, Suoni } from './suoni.js';
 
+// Il video che spiega come si gioca: si guarda dalla lobby, con il pulsante in alto a destra. Va bene
+// qualsiasi link di YouTube, e senza link il pulsante non c'è.
+const TUTORIAL = 'https://youtu.be/MX5Ts6DMnfA';
+
 const TRACCE = 5;
 const COLONNE = 240;
 const colore = (i) => `var(--t${i + 1})`;
@@ -91,6 +95,7 @@ const gioco = collega('schermo', {
       apri();
     }
     if (m.tipo === 'altrove') {
+      tutorial.spegni();
       lettore?.zitto();
       suoni?.silenzio();
       vista = { chiave: null, traccia: -1, picchi: [] };
@@ -151,10 +156,12 @@ function applica(nuovo) {
 
   const faseDiPrima = palco.dataset.fase;
   if (nuovo.fase !== faseDiPrima) {
-    if (!trionfo.via()) congeda(faseDiPrima);
+    const daTutorial = tutorial.spegni();
+    if (!trionfo.via()) congeda(daTutorial ? 'tutorial' : faseDiPrima);
     cambiaScena(faseDiPrima, nuovo.fase);
   }
   palco.dataset.fase = nuovo.fase;
+  tutorial.inLobby(nuovo.fase === 'lobby');
   if (nuovo.turno) $('#numero').textContent = `Canzone ${nuovo.turno.numero} di ${nuovo.turno.totale}`;
   $('#regola').hidden = nuovo.conIndizi;
 
@@ -247,7 +254,7 @@ function coriandoli({ quanti, ...come }) {
 }
 
 // La schermata vecchia resta un attimo in scena, tagliata in cinque strisce che scivolano via.
-const PIANI = { lobby: '#lobby', rivelazione: '#svelata', classifica: '#classifica' };
+const PIANI = { lobby: '#lobby', tutorial: '#cinema', rivelazione: '#svelata', classifica: '#classifica' };
 function congeda(fase) {
   $('#strisce')?.remove();
   if (!PIANI[fase]) return;
@@ -446,6 +453,7 @@ function segnalaPausa() {
 
 addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if (tutorial.aperto && tutorial.tasto(e.key)) return e.preventDefault();
   // Il volume si regola con destra e sinistra, il resto delle frecce porta altrove.
   const nelVolume = e.target === volume && /Left|Right/.test(e.key);
   if (TV && !nelVolume && conLeFrecce(e.key)) {
@@ -725,6 +733,11 @@ let ultimoTempo = '';
 function fotogramma(adesso) {
   requestAnimationFrame(fotogramma);
   if (!stato) return;
+  if (tutorial.aperto) {
+    ultimoFotogramma = 0; // c'è il video: sotto sta tutto fermo
+    affaticata = adesso;
+    return;
+  }
   if (ultimoFotogramma && adesso - ultimoFotogramma < 500) fatica += (adesso - ultimoFotogramma - fatica) * 0.05;
   ultimoFotogramma = adesso;
   // Una TV che non ce la fa a muovere tutto tiene fermo lo sfondo. Non basta un inciampo mentre
@@ -903,7 +916,7 @@ function disegnaLobby() {
   // La musica d'attesa comincia con la batteria sola, e ogni giocatore che entra porta una traccia:
   // la sua riga ne ha il colore, e balla con lei.
   const strati = Math.min(TRACCE, giocatori.length + 1);
-  suoni.attesa(strati);
+  if (!tutorial.aperto) suoni.attesa(strati);
   sfondo.accendi(strati);
   ballerini = [];
   giocatori.forEach((g, i) => {
@@ -912,7 +925,7 @@ function disegnaLobby() {
     if (!nodo) {
       nodo = crea('li', {}, ondaScura(traccia), ritratto(g), crea('div', { classe: 'chi' }, crea('b', {}, g.nome)), crea('div', { classe: 'lucido' }));
       inLobby.set(g.id, nodo);
-      if (!appenaAperta) festeggia(nodo, i);
+      if (!appenaAperta && !tutorial.aperto) festeggia(nodo, i);
     }
     if (lista.children[i] !== nodo) lista.insertBefore(nodo, lista.children[i] ?? null);
     const foto = volto(g);
@@ -976,6 +989,231 @@ function disegnaCanzoni(link) {
   $('#sblocca').hidden = !muto; // solo se il telefono di chi è dentro non dà più segni di vita
 }
 $('#sblocca').addEventListener('click', () => gioco.manda('sblocca'));
+
+// --- Il tutorial ---------------------------------------------------------------------------
+
+// Una schermata in più, che dalla lobby va e viene come le altre, tagliata in cinque strisce. Mentre
+// c'è lei la lobby tace e sta ferma. Si chiude con il suo pulsante, con Esc o con il tasto indietro
+// del telecomando; da sola quando il video finisce o la partita comincia.
+const YOUTUBE = 'https://www.youtube-nocookie.com';
+const tutorial = {
+  video: /(?:youtu\.be\/|[?&]v=|\/(?:embed|live|shorts)\/)([\w-]{11})/.exec(TUTORIAL)?.[1],
+  aperto: false,
+
+  prepara() {
+    if (!this.video) return;
+    this.bottone = crea('button', { type: 'button', id: 'tutorial', hidden: true, onclick: () => (this.aperto ? this.chiudi() : this.apri()) });
+    this.riquadro = crea('div', { classe: 'video' });
+    this.scrivi();
+    document.head.append(crea('style', {}, STILE_TUTORIAL));
+    $('#suoni').before(this.bottone);
+    $('#fasce').before(crea('section', { id: 'cinema', classe: 'piano', 'aria-label': 'Tutorial' }, crea('h2', {}, logo('Tutorial')), this.riquadro));
+    addEventListener('message', (e) => this.aperto && e.source === this.quadro.contentWindow && this.ascolta(e.data));
+    addEventListener('popstate', () => this.chiudi());
+  },
+  inLobby(si) {
+    if (this.bottone) this.bottone.hidden = !si;
+  },
+  scrivi() {
+    this.bottone.replaceChildren(icona(this.aperto ? 'sbagliato' : 'suona'), this.aperto ? 'Chiudi' : 'Tutorial');
+    this.bottone.title = this.aperto ? 'Torna alla lobby' : 'Guarda come si gioca';
+  },
+
+  apri() {
+    if (stato?.fase !== 'lobby') return;
+    this.aperto = true;
+    this.come = null;
+    this.scrivi();
+    if (!TV) this.bottone.blur(); // la barra spaziatrice deve fermare il video, non chiuderlo
+    congeda('lobby');
+    palco.classList.add('con-tutorial');
+    suoni.suona('via', { forza: 0.8 });
+    suoni.silenzio();
+    this.zitti = setTimeout(() => suoni.accendi(false), 1200); // chi entra adesso non copre la voce del video
+    history.pushState('tutorial', ''); // così il tasto indietro del telecomando torna qui, e non esce dal gioco
+
+    const come = { autoplay: 1, rel: 0, playsinline: 1, iv_load_policy: 3, hl: 'it', enablejsapi: 1, origin: location.origin };
+    this.quadro = crea('iframe', {
+      src: `${YOUTUBE}/embed/${this.video}?${new URLSearchParams(come)}`,
+      title: 'Come si gioca a Sottotraccia',
+      allow: 'autoplay; encrypted-media; picture-in-picture',
+      allowfullscreen: true,
+      referrerpolicy: 'strict-origin-when-cross-origin', // senza, YouTube si rifiuta
+      // YouTube racconta che cosa succede solo a chi dice di ascoltarlo: glielo si ripete finché non risponde.
+      onload: () => {
+        clearInterval(this.richiamo);
+        this.richiamo = setInterval(() => this.manda({ event: 'listening' }), 400);
+      },
+    });
+    this.riquadro.replaceChildren(crea('div', { classe: 'attesa' }, disco({ lato: 360 })), this.quadro);
+    this.dubbio = setTimeout(() => this.nonParte(), 15_000);
+  },
+
+  // Toglie il video. Dice se c'era: allora la schermata che se ne va è la sua, e non la lobby.
+  spegni() {
+    if (!this.aperto) return false;
+    this.aperto = false;
+    clearInterval(this.richiamo);
+    clearTimeout(this.dubbio);
+    clearTimeout(this.zitti);
+    this.riquadro.replaceChildren();
+    palco.classList.remove('con-tutorial');
+    this.scrivi();
+    suoni.accendi(conSuoni);
+    if (history.state === 'tutorial') history.back();
+    return true;
+  },
+  chiudi() {
+    if (!this.spegni()) return;
+    congeda('tutorial');
+    suoni.suona('via', { forza: 0.8 });
+    disegnaLobby(); // e riparte la musica
+  },
+
+  manda(cosa) {
+    this.quadro.contentWindow?.postMessage(JSON.stringify({ id: 1, channel: 'widget', ...cosa }), YOUTUBE);
+  },
+  comanda(func, ...args) {
+    this.manda({ event: 'command', func, args });
+  },
+  ascolta(dati) {
+    let m;
+    try {
+      m = JSON.parse(dati);
+    } catch {
+      return;
+    }
+    if (this.come == null) {
+      this.come = -1;
+      clearInterval(this.richiamo);
+      clearTimeout(this.dubbio);
+      for (const x of ['onStateChange', 'onError']) this.comanda('addEventListener', x);
+    }
+    if (m.event === 'onError') return this.nonParte();
+    const ora = m.event === 'onStateChange' ? m.info : m.info?.playerState;
+    if (ora == null || ora === this.come) return;
+    if (ora === 0 && this.come > 0) return this.chiudi(); // è finito
+    this.come = ora;
+    if (ora === 1) this.riquadro.querySelectorAll('.attesa, .ripiego').forEach((x) => x.remove());
+  },
+  // Su qualche TV il lettore di YouTube non funziona: allora il video si guarda dal telefono.
+  nonParte() {
+    if ($('.ripiego', this.riquadro)) return;
+    this.riquadro.append(crea('div', { classe: 'ripiego' },
+      disegnaQr(qrcode, `https://youtu.be/${this.video}`),
+      crea('p', {}, 'Qui il video non parte: inquadra il codice e guardalo dal telefono.')));
+  },
+  // Dice se il tasto era per lui.
+  tasto(quale) {
+    if (quale === 'Escape') this.chiudi();
+    else if (quale === ' ' || quale === 'MediaPlayPause') this.comanda(this.come === 1 ? 'pauseVideo' : 'playVideo');
+    else return false;
+    return true;
+  },
+};
+// Lo stile sta qui, e non in schermo.css, così per il tutorial basta questo file. Come lì, solo cose
+// che capisce già Chrome 63.
+const STILE_TUTORIAL = `
+#testata #tutorial {
+  padding: 0.28em 0.85em 0.28em 0.7em;
+  background: var(--panna);
+  color: var(--fondo);
+  font-weight: 700 !important;
+  white-space: nowrap;
+}
+#testata #tutorial:hover {
+  background: #fff;
+  text-decoration: none;
+}
+#tutorial svg {
+  display: inline-block;
+  width: 1.1em;
+  height: 1.1em;
+  margin-right: 0.35em;
+  vertical-align: -0.17em;
+}
+/* Quelle vere: le copie dentro alle strisce seguono la loro strada. */
+#palco[data-fase].con-tutorial > #cinema {
+  visibility: visible;
+}
+#palco[data-fase].con-tutorial > #lobby {
+  visibility: hidden;
+  opacity: 0;
+}
+#palco.con-tutorial #suoni {
+  visibility: hidden;
+}
+#palco[data-fase].con-tutorial #lobby .nastro,
+#palco[data-fase].con-tutorial #fondale .nastro {
+  animation-play-state: paused;
+}
+#cinema {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(6.7 * var(--u)) 0 calc(2.1 * var(--u));
+}
+#cinema h2 {
+  position: absolute;
+  top: calc(1.25 * var(--u));
+  left: calc(4 * var(--u));
+  font-size: calc(5.6 * var(--u));
+  line-height: 0;
+}
+#cinema h2 .logo {
+  font-stretch: 140%;
+}
+#cinema .video {
+  position: relative;
+  flex: none;
+  width: calc(84 * var(--u));
+  height: calc(47.25 * var(--u));
+  background: var(--fondo);
+  box-shadow: 0 0 0 calc(0.45 * var(--u)) var(--fondo);
+}
+#cinema iframe,
+#cinema .ripiego {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+#cinema .attesa {
+  position: absolute;
+  top: calc(50% - 6 * var(--u));
+  left: calc(50% - 6 * var(--u));
+  width: calc(12 * var(--u));
+  height: calc(12 * var(--u));
+}
+#cinema .attesa .solchi {
+  animation-duration: 2s;
+}
+#cinema .ripiego {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--fondo);
+  text-align: center;
+}
+#cinema .ripiego svg {
+  width: calc(24 * var(--u));
+  height: calc(24 * var(--u));
+  padding: calc(1.8 * var(--u));
+  background: var(--panna);
+  color: var(--fondo);
+}
+#cinema .ripiego p {
+  max-width: calc(52 * var(--u));
+  margin-top: calc(2.4 * var(--u));
+  font-size: calc(2.8 * var(--u));
+  font-weight: 700;
+  line-height: 1.3;
+}
+`;
+tutorial.prepara();
 
 // --- La canzone svelata --------------------------------------------------------------------
 
