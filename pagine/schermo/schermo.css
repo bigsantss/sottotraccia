@@ -1313,12 +1313,57 @@ body {
   height: calc(2.1 * var(--u));
   margin-right: calc(0.5 * var(--u));
 }
+#chi li em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+}
 #chi li span {
   margin-left: calc(0.7 * var(--u));
   background: var(--c);
   color: var(--fondo);
   font-size: 0.82em;
   padding: 0.05em 0.5em;
+}
+/* In tanti: due colonne, con gli strumenti in fila a destra. */
+#chi.colonne {
+  margin-top: calc(1.2 * var(--u));
+}
+#chi.colonne ol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-gap: calc(0.4 * var(--u)) calc(0.5 * var(--u));
+  margin-bottom: calc(0.4 * var(--u));
+}
+#chi.colonne li {
+  margin: 0;
+  min-width: 0;
+}
+#chi.colonne li b {
+  flex: none;
+  min-width: 1.7em;
+  margin-right: calc(0.45 * var(--u));
+}
+#chi.colonne li em {
+  margin-right: calc(0.5 * var(--u));
+}
+#chi.colonne li span {
+  flex: none;
+  max-width: 42%;
+  margin-left: auto;
+  padding: 0.08em 0.45em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78em;
+}
+.stretta #artista {
+  margin-top: calc(0.8 * var(--u));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(2.8 * var(--u));
 }
 
 /* --- Classifica --------------------------------------------------------------------------- */
