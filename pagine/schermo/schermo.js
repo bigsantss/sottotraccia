@@ -13,7 +13,7 @@ import { orologio } from './tempo.js';
 
 // Il video che spiega come si gioca: si guarda dalla lobby, con il pulsante in alto a destra. Va bene
 // qualsiasi link di YouTube, e senza link il pulsante non c'è.
-const TUTORIAL = 'https://youtu.be/MX5Ts6DMnfA';
+const TUTORIAL = 'https://youtu.be/TLyfPxvtHQY';
 
 const TRACCE = 5;
 const COLONNE = 240;
